@@ -86,7 +86,7 @@ func Decide(ctx context.Context, root string, provider llm.Provider) (Decision, 
 		d.Final, d.Source = "malicious", "llm"
 	case "benign":
 		for _, f := range rep.Findings {
-			if nonDismissable[f.Rule] {
+			if nonDismissable[f.Rule] && f.Severity == analyzer.High {
 				d.Final, d.Source = "malicious", "guard:critical-finding"
 				d.Issues = append(d.Issues, "model cannot clear critical finding "+f.Rule+"@"+f.File)
 				return d, nil

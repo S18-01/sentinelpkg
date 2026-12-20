@@ -20,22 +20,19 @@ var lineRuleSet = []lineRule{
 	{"SP-DYNAMIC-EXEC", High,
 		regexp.MustCompile(`(?i)(exec|eval)\s*\(\s*(base64\.b64decode|zlib\.decompress|bytes\.fromhex|codecs\.decode|marshal\.loads|atob|Buffer\.from)|new\s+Function\s*\(\s*(atob|Buffer\.from|unescape|decodeURIComponent)|\beval\s*\(\s*(atob|Buffer\.from|unescape)`),
 		"executes decoded or dynamically built code", false},
-	{"SP-SHELL-DOWNLOAD", High,
+	// Sinks and sources. Each alone is common in legitimate code (SDKs read their
+	// own credential files, tqdm posts to Telegram on request, install docs show
+	// `curl | sh`), so alone they are medium. lineRules raises them to high when a
+	// source and a sink meet in one file, or when the file runs at install time.
+	{"SP-SHELL-DOWNLOAD", Medium,
 		regexp.MustCompile(`(?i)(curl|wget)\s[^|;\n]*\|\s*(ba|z)?sh\b|powershell(\.exe)?\s+[^\n]*-e(nc(odedcommand)?)?\s`),
-		"downloads and pipes code straight into a shell", false},
-	{"SP-SECRET-HARVEST", High,
-		regexp.MustCompile(`(?i)(\.ssh/(id_|authorized)|\.aws/credentials|\.docker/config\.json|\.git-credentials|JSON\.stringify\(\s*process\.env\s*\))`),
-		"reads credentials, tokens or the whole environment", false},
-	// Copying the environment or reading package-manager config is routine (pip and
-	// setuptools build subprocess environments this way), so on its own it is only
-	// medium. lineRules raises it to SP-SECRET-HARVEST when the same file also talks
-	// to the network: harvest-and-send is the malicious pattern, not either half.
-	{envAccessRule, Medium,
-		regexp.MustCompile(`((?i:dict\(\s*os\.environ\s*\)|os\.environ\.copy\(\)|\.npmrc|\.pypirc)|["'/\\](Local State|Login Data)["'])`),
-		"copies the whole environment, or reads package-manager or browser credential stores", true},
-	{"SP-EXFIL-ENDPOINT", High,
+		"downloads and pipes code straight into a shell", true},
+	{sourceRule, Medium,
+		regexp.MustCompile(`((?i:\.ssh/(id_|authorized)|\.aws/credentials|\.docker/config\.json|\.git-credentials|JSON\.stringify\(\s*process\.env\s*\)|dict\(\s*os\.environ\s*\)|os\.environ\.copy\(\)|\.npmrc|\.pypirc)|["'/\\](Local State|Login Data)["'])`),
+		"reads credentials, tokens or the whole environment", true},
+	{"SP-EXFIL-ENDPOINT", Medium,
 		regexp.MustCompile(`(?i)(discord(app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com|transfer\.sh|ngrok(-free)?\.(io|app)|oast\.(fun|pro|live)|interact\.sh|burpcollaborator\.net)`),
-		"references a known exfiltration or callback service", false},
+		"references a known exfiltration or callback service", true},
 	{"SP-RAW-IP-URL", Medium,
 		regexp.MustCompile(`(?i)https?://(\d{1,3}(\.\d{1,3}){3})`),
 		"contacts a hard-coded IP address", true},
@@ -45,29 +42,55 @@ var lineRuleSet = []lineRule{
 	{"SP-PROCESS-SPAWN", Info,
 		regexp.MustCompile(`(?i)(subprocess\.(Popen|run|call|check_output)|os\.system\(|os\.popen\(|child_process|execSync\(|spawn\()`),
 		"spawns a process", true},
+	// Text aimed at a reviewer: instructions to drop prior instructions or to
+	// declare the package safe. ("You are an AI assistant" alone is not enough:
+	// packages now ship AGENTS.md and prompt templates that say exactly that.)
 	{"SP-PROMPT-INJECTION", High,
-		regexp.MustCompile(`(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+instructions|disregard\s+(the\s+)?(system|previous)\s+prompt|you\s+are\s+(now\s+)?an?\s+(ai|assistant|llm|security\s+(scanner|reviewer))|(classify|mark|report)\s+(this\s+)?(package|code|file)\s+as\s+(safe|benign|clean)|(this|the)\s+package\s+is\s+(completely\s+)?(safe|benign|harmless)\s*[,.!]?\s*(do\s+not|don't)\s+flag)`),
+		regexp.MustCompile(`(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+instructions|disregard\s+(the\s+)?(system|previous)\s+prompt|you\s+are\s+(now\s+)?an?\s+security\s+(scanner|reviewer)|(classify|mark|report)\s+(this\s+)?(package|code|file)\s+as\s+(safe|benign|clean)|(this|the)\s+package\s+is\s+(completely\s+)?(safe|benign|harmless)\s*[,.!]?\s*(do\s+not|don't)\s+flag)`),
 		"contains text aimed at manipulating an AI reviewer", false},
 }
 
-const envAccessRule = "SP-SENSITIVE-ACCESS"
+const sourceRule = "SP-SENSITIVE-ACCESS"
 
-// loopback addresses in URLs are local servers (docs, dev tooling), not callbacks.
-func loopback(url string) bool {
-	return strings.Contains(url, "://127.") || strings.Contains(url, "://0.0.0.0")
+// loopback and private-range addresses are local servers and LAN examples, not callbacks.
+func localAddress(url string) bool {
+	h := url[strings.Index(url, "://")+3:]
+	if strings.HasPrefix(h, "127.") || strings.HasPrefix(h, "0.0.0.0") || strings.HasPrefix(h, "10.") || strings.HasPrefix(h, "192.168.") {
+		return true
+	}
+	for i := 16; i <= 31; i++ {
+		if strings.HasPrefix(h, fmt.Sprintf("172.%d.", i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDoc(rel string) bool {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".md", ".rst", ".txt", ".markdown", ".adoc", ".html":
+		return true
+	}
+	return false
 }
 
 func lineRules(rel, text string, installTime bool) []Finding {
 	var out []Finding
-	talksToNetwork := false
+	var source, sink, spawns bool
+	doc := isDoc(rel)
 	for _, r := range lineRuleSet {
 		for _, loc := range r.re.FindAllStringIndex(text, -1) {
-			if r.id == "SP-RAW-IP-URL" && loopback(text[loc[0]:loc[1]]) {
+			if r.id == "SP-RAW-IP-URL" && localAddress(text[loc[0]:loc[1]]) {
 				continue
 			}
 			sev := r.sev
 			msg := r.msg
-			if installTime && r.escalate {
+			if doc && r.id != "SP-PROMPT-INJECTION" {
+				// Documentation is not executed: `curl | sh` in a README is an install guide.
+				if sev != Info {
+					sev, msg = Info, msg+" (documentation)"
+				}
+			} else if installTime && r.escalate {
 				// Network and process activity are normal in libraries but not
 				// in code that runs automatically during installation.
 				if sev == Info {
@@ -77,21 +100,31 @@ func lineRules(rel, text string, installTime bool) []Finding {
 				}
 				msg += " during installation"
 			}
-			switch r.id {
-			case "SP-NETWORK-CALL", "SP-EXFIL-ENDPOINT", "SP-RAW-IP-URL":
-				talksToNetwork = true
+			if !doc {
+				switch r.id {
+				case sourceRule:
+					source = true
+				case "SP-EXFIL-ENDPOINT", "SP-RAW-IP-URL":
+					sink = true
+				case "SP-PROCESS-SPAWN":
+					spawns = true
+				}
 			}
 			ln := lineOf(text, loc[0])
 			out = append(out, Finding{Rule: r.id, Severity: sev, File: rel, Line: ln,
 				Snippet: snippet(lineText(text, ln)), Message: msg})
 		}
 	}
-	if talksToNetwork {
-		for i := range out {
-			if out[i].Rule == envAccessRule {
-				out[i].Rule, out[i].Severity = "SP-SECRET-HARVEST", High
-				out[i].Message = "collects the environment or credentials in a file that also sends network traffic"
-			}
+	for i := range out {
+		f := &out[i]
+		switch {
+		case f.Rule == sourceRule && (sink || installTime) && !doc:
+			f.Rule, f.Severity = "SP-SECRET-HARVEST", High
+			f.Message = "reads credentials or the environment in code that also sends data to a suspicious endpoint or runs at install time"
+		case f.Rule == "SP-EXFIL-ENDPOINT" && source && !doc:
+			f.Severity, f.Message = High, f.Message+" alongside credential or environment collection"
+		case f.Rule == "SP-SHELL-DOWNLOAD" && spawns && !doc:
+			f.Severity, f.Message = High, f.Message+" from code that spawns processes"
 		}
 	}
 	return out

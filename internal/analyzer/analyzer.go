@@ -137,7 +137,7 @@ func scanFile(rel string, data []byte, hookTarget bool) []Finding {
 	var out []Finding
 	base := strings.ToLower(filepath.Base(rel))
 	// Code runs at install time if it is setup.py or a file an npm install hook executes.
-	installTime := hookTarget || base == "setup.py"
+	installTime := hookTarget || base == "setup.py" || (base == "package.json" && hasInstallHook(text))
 	if base == "package.json" {
 		out = append(out, installHookRule(rel, text)...)
 	}
@@ -243,4 +243,20 @@ func escalateConsumedBlobs(findings []Finding, buildText map[string]string) {
 			}
 		}
 	}
+}
+
+// hasInstallHook reports whether package.json declares a script npm runs on install.
+func hasInstallHook(text string) bool {
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if json.Unmarshal([]byte(text), &pkg) != nil {
+		return false
+	}
+	for _, h := range []string{"preinstall", "install", "postinstall"} {
+		if pkg.Scripts[h] != "" {
+			return true
+		}
+	}
+	return false
 }
