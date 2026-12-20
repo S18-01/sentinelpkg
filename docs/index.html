@@ -26,7 +26,7 @@ nav .links a:hover{color:var(--txt)}
 .gh{display:inline-flex;align-items:center;border:1px solid var(--line);padding:9px 16px;border-radius:999px;color:var(--txt)!important}
 .hero{position:relative;min-height:100vh;display:flex;align-items:center;overflow:hidden;
  background:radial-gradient(ellipse 50% 60% at 70% 50%,rgba(155,123,255,.18),transparent 70%),radial-gradient(ellipse 30% 40% at 85% 75%,rgba(255,61,139,.12),transparent 70%)}
-#hero3d{position:absolute;top:0;right:0;width:52%;height:100%}
+#hero3d{position:absolute;top:12%;right:2%;width:44%;height:76%}
 .hero .wrap{position:relative;z-index:2;width:100%}
 .prompt{font:13px var(--m);color:var(--li);display:flex;gap:8px;align-items:center}
 .prompt::after{content:"";width:9px;height:16px;background:var(--li);animation:blink 1s steps(2) infinite}
@@ -72,7 +72,7 @@ h2{font:700 clamp(28px,3.6vw,46px)/1.08 var(--d);letter-spacing:-.04em;margin:16
 .f{font:12px/1.5 var(--m);color:var(--mut);display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:baseline}
 .f b{font-weight:600;padding:2px 7px;border-radius:4px;font-size:11px}
 .f b.high{background:rgba(255,61,139,.15);color:var(--mg)}.f b.medium{background:rgba(255,181,71,.12);color:var(--am)}.f b.info{background:rgba(198,255,61,.1);color:var(--li)}
-#core3d{width:100%;height:210px;display:block;border-radius:10px;background:radial-gradient(circle at 50% 55%,rgba(155,123,255,.15),transparent 65%)}
+#core3d{width:100%;height:170px;display:block;border-radius:10px;background:radial-gradient(circle at 50% 55%,rgba(155,123,255,.15),transparent 65%)}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
 .mb{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:12px var(--m);color:var(--mut);text-align:left}
 .mb[aria-pressed=true]{border-color:var(--li);color:var(--li);background:rgba(198,255,61,.07)}
@@ -392,7 +392,7 @@ if(H){
     E.forEach((e,i)=>{const R=(v)=>{const c=Math.cos(t*.08),s=Math.sin(t*.08);return[v[0]*c+v[2]*s,v[1]*.75+.4,-v[0]*s+v[2]*c]};shield.pos.set([...R(e[0]),...R(e[1])],i*6);
       const a=pulse*(.5+.5*Math.sin(i*.7+t*2));shield.col.set([.6,.4,1,a,1,.3,.6,a],i*8)});
     motes.forEach((m,i)=>{const y=((m[1]+t*.25*m[3]+4)%8)-4;P.pos.set([m[0],y,m[2]],i*3);P.col.set(i%5?[.4,.25,.7]:[1,.3,.6],i*3);P.size[i]=.05+m[3]*.06});
-    const mm=H.mouse;H.cam.pos=[Math.sin(.4+mm[0]*.3)*13,4-mm[1]*.8,Math.cos(.4+mm[0]*.3)*13];H.cam.target=[0,.5,0];
+    const mm=H.mouse;H.cam.pos=[Math.sin(.4+mm[0]*.3)*16,4.6-mm[1]*.8,Math.cos(.4+mm[0]*.3)*16];H.cam.target=[0,.5,0];
   };
   H.start();
 }
