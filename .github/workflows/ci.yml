@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+          cache: false
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race ./...
@@ -29,6 +30,35 @@ jobs:
         with:
           name: eval-static
           path: eval-static.json
+
+  # Throughput smoke test: 2,000 synthetic packages through the concurrent batch scanner.
+  scale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - run: go run ./tools/gencorpus gen --n 2000 --out /tmp/corpus
+      - run: go run ./cmd/sentinelpkg batch /tmp/corpus --out /tmp/results.jsonl --summary scale-summary.json || [ $? -eq 1 ]
+      - run: go run ./tools/gencorpus score --labels /tmp/corpus/labels.json --results /tmp/results.jsonl | tee scale-score.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale
+          path: scale-*.json
+
+  # The repo ships a reusable action; prove it runs and emits valid SARIF.
+  action-selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        uses: ./
+        with:
+          path: testdata/dataset
+          fail-on-malicious: "false"
+      - run: python3 -c "import json,sys; l=json.load(open(sys.argv[1])); assert l['version']=='2.1.0' and sum(len(r['results']) for r in l['runs'])>0; print('SARIF ok', len(l['runs']), 'runs')" "${{ steps.scan.outputs.sarif }}"
 
   # Optional: model drift check. Add OPENAI_API_KEY as a repository secret to enable.
   llm-eval:

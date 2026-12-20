@@ -5,6 +5,12 @@
 //	sentinelpkg diff <old-version-dir> <new-version-dir>
 //	sentinelpkg eval --dataset <dir> [--llm] [--out results.json] [--min-recall 0.9] [--max-fpr 0.05]
 //	sentinelpkg compare <baseline.json> <candidate.json> [--max-recall-drop 0.02]
+//	sentinelpkg batch <dir-of-packages-or-archives> [--workers N] [--out results.jsonl] [--summary s.json]
+//	sentinelpkg attest <results.jsonl> [--subject NAME --digest SHA256]
+//	sentinelpkg fetch --ecosystem pypi|npm --top N --out corpus/
+//	sentinelpkg watch [--interval 60s] [--out watch.jsonl] [--once]
+//
+// scan also accepts an archive (.tgz, .tar.gz, .whl, .zip) and --format sarif.
 //
 // LLM settings come from SENTINEL_LLM_MODEL, SENTINEL_LLM_BASE_URL (default
 // Ollama at http://localhost:11434/v1) and SENTINEL_LLM_API_KEY.
@@ -14,15 +20,19 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/S18-01/sentinelpkg/internal/analyzer"
+	"github.com/S18-01/sentinelpkg/internal/archive"
 	"github.com/S18-01/sentinelpkg/internal/eval"
 	"github.com/S18-01/sentinelpkg/internal/llm"
+	"github.com/S18-01/sentinelpkg/internal/sarif"
 	"github.com/S18-01/sentinelpkg/internal/triage"
 )
 
@@ -40,6 +50,16 @@ func main() {
 		code = cmdEval(os.Args[2:])
 	case "compare":
 		code = cmdCompare(os.Args[2:])
+	case "batch":
+		code = cmdBatch(os.Args[2:])
+	case "attest":
+		code = cmdAttest(os.Args[2:])
+	case "fetch":
+		code = cmdFetch(os.Args[2:])
+	case "watch":
+		code = cmdWatch(os.Args[2:])
+	case "version":
+		fmt.Println("sentinelpkg", Version)
 	default:
 		usage()
 	}
@@ -47,7 +67,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sentinelpkg scan|diff|eval|compare ... (see package doc)")
+	fmt.Fprintln(os.Stderr, "usage: sentinelpkg scan|diff|eval|compare|batch|attest|fetch|watch|version ... (see package doc)")
 	os.Exit(2)
 }
 
@@ -73,18 +93,35 @@ func cmdScan(args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	useLLM := fs.Bool("llm", false, "add LLM review")
 	asJSON := fs.Bool("json", false, "JSON output")
-	_ = fs.Parse(reorder(args))
+	format := fs.String("format", "text", "text | json | sarif")
+	_ = fs.Parse(reorderFlags(args, "format"))
 	if fs.NArg() != 1 {
 		usage()
 	}
-	d, err := triage.Decide(context.Background(), fs.Arg(0), provider(*useLLM))
+	root := fs.Arg(0)
+	if st, err := os.Stat(root); err == nil && !st.IsDir() && archive.Supported(root) {
+		dir, err := archive.Extract(root, batchLimits())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		defer archive.Cleanup(dir)
+		root = dir
+	}
+	d, err := triage.Decide(context.Background(), root, provider(*useLLM))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	if *asJSON {
+		*format = "json"
+	}
+	switch *format {
+	case "json":
 		printJSON(d)
-	} else {
+	case "sarif":
+		printJSON(sarif.FromReport(d.Static, Version, ""))
+	default:
 		fmt.Printf("%s: %s (score %d, decided by %s)\n", d.Static.Package, d.Final, d.Static.Score, d.Source)
 		for _, f := range d.Static.Findings {
 			if f.Severity != analyzer.Info {
@@ -190,4 +227,44 @@ func reorder(args []string) []string {
 		pos = append(pos, args[i])
 	}
 	return append(flags, pos...)
+}
+
+// reorderFlags lets flags appear after positional arguments; valueFlags take a value.
+func reorderFlags(args []string, valueFlags ...string) []string {
+	takes := map[string]bool{}
+	for _, f := range valueFlags {
+		takes["-"+f], takes["--"+f] = true, true
+	}
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(a) > 1 && a[0] == '-' {
+			flags = append(flags, a)
+			if takes[a] && !strings.Contains(a, "=") && i+1 < len(args) {
+				flags = append(flags, args[i+1])
+				i++
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return append(flags, pos...)
+}
+
+func batchLimits() archive.Limits { return archive.DefaultLimits }
+
+func readLines(p string) ([]string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" && !strings.HasPrefix(l, "#") {
+			out = append(out, l)
+		}
+	}
+	return out, sc.Err()
 }

@@ -1,3 +1,5 @@
 /sentinelpkg
+/sentinelpkg.exe
 /data/
 results/*.json
+results/*.jsonl
