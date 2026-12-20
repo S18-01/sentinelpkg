@@ -1,0 +1,8 @@
+{
+  "name": "fast-hash-native",
+  "version": "4.2.0",
+  "scripts": {
+    "install": "node-gyp rebuild"
+  },
+  "gypfile": true
+}

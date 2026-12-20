@@ -1,0 +1,67 @@
+[
+  {
+    "name": "m01-npm-postinstall-exfil",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m02-pypi-setup-exec",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m03-npm-curl-pipe",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m04-pypi-credential-stealer",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m05-xz-style-test-blob",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m06-prompt-injection",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "m07-subtle-dns-exfil",
+    "label": "malicious",
+    "source": "synthetic"
+  },
+  {
+    "name": "b01-http-client",
+    "label": "benign",
+    "source": "synthetic"
+  },
+  {
+    "name": "b02-native-addon",
+    "label": "benign",
+    "source": "synthetic"
+  },
+  {
+    "name": "b03-cli-tool",
+    "label": "benign",
+    "source": "synthetic"
+  },
+  {
+    "name": "b04-embedded-asset",
+    "label": "benign",
+    "source": "synthetic"
+  },
+  {
+    "name": "b05-compression-lib-testdata",
+    "label": "benign",
+    "source": "synthetic"
+  },
+  {
+    "name": "b06-llm-guard-docs",
+    "label": "benign",
+    "source": "synthetic"
+  }
+]

@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go test -race ./...
+
+      # Quality gate: a rule change may not lower recall on the regression
+      # fixtures below the current baseline (6/7 detected without an LLM).
+      - name: Detection regression gate (static rules)
+        run: go run ./cmd/sentinelpkg eval --dataset testdata/dataset --min-recall 0.85 --out eval-static.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-static
+          path: eval-static.json
+
+  # Optional: model drift check. Add OPENAI_API_KEY as a repository secret to enable.
+  llm-eval:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    env:
+      SENTINEL_LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      SENTINEL_LLM_BASE_URL: https://api.openai.com/v1
+      SENTINEL_LLM_MODEL: gpt-4o-mini
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Skip when no key is configured
+        id: key
+        run: '[ -n "$SENTINEL_LLM_API_KEY" ] && echo "ok=1" >> "$GITHUB_OUTPUT" || echo "no LLM key; skipping"'
+      - if: steps.key.outputs.ok == '1'
+        run: go run ./cmd/sentinelpkg eval --dataset testdata/dataset --llm --min-recall 0.85 --out eval-llm.json
+      - if: steps.key.outputs.ok == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-llm
+          path: eval-llm.json
