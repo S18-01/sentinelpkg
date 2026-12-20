@@ -3,6 +3,7 @@
 # packages (with install scripts disabled) and scans what landed on disk.
 # Every "malicious" verdict is a false positive; the job fails above MAX_FPR.
 set -euo pipefail
+shopt -s nullglob
 MAX_FPR="${MAX_FPR:-0.02}"
 WORK="$(mktemp -d)"
 mkdir -p results "$WORK/py" "$WORK/npm"
