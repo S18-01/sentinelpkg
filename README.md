@@ -56,12 +56,32 @@ export SENTINEL_LLM_BASE_URL=https://api.openai.com/v1 SENTINEL_LLM_API_KEY=... 
 
 | | Precision | Recall | F1 | FPR | TP | FP | TN | FN |
 |---|---|---|---|---|---|---|---|---|
-| static rules only | 0.750 | 0.857 | 0.800 | 0.333 | 6 | 2 | 4 | 1 |
+| static rules only | 0.857 | 0.857 | 0.857 | 0.167 | 6 | 1 | 5 | 1 |
 
-The misses are deliberate hard cases: `m07` (DNS exfiltration assembled from
-string pieces) evades the rules, `b05` (legitimate binary test data) looks like
-the xz-utils pattern, and `b06` (a prompt-security library) quotes an injection
-string in its README. Unit tests with scripted models show the guard handling
+The remaining misses are deliberate hard cases: `m07` (DNS exfiltration
+assembled from string pieces) evades the rules, and `b06` (a prompt-security
+library) quotes an injection string in its README.
+
+### Real packages: 154 installed PyPI packages, 40,074 files
+
+Scanning every package installed in the build environment (numpy, scipy,
+scikit-learn, pip, setuptools, playwright, opentelemetry, fontTools...) found
+**11 false positives (7.1%)**. Each one traced to a rule that was too broad:
+
+| Cause | Packages | Fix |
+|---|---|---|
+| `os.environ.copy()` treated as credential theft (pip, setuptools build subprocess environments this way) | numpy, joblib, sklearn, playwright | Environment and config access is medium on its own; it becomes `SP-SECRET-HARVEST` only when the same file also sends network traffic |
+| "Local State" matched the phrase *local state* in comments | greenlet, fontTools, opentelemetry, pptx | Matches only the quoted browser file name, and also needs network traffic in the same file |
+| `new Function(` in minified search-index bundles | material (mkdocs) | Flagged only when the argument is decoded data (`atob`, `Buffer.from`...) |
+| Binary test data treated as an xz-utils payload | numpy, scipy, sklearn, networkx, joblib, pptx | A test blob is high only when build or install code reads it, which is the mechanism that made xz-utils malicious |
+| Repeated occurrences summed into a score | pip | The score counts distinct behaviours, not occurrences |
+
+After the fixes: **0 of 154 flagged**, with recall on the malicious fixtures
+unchanged (6/7). The xz fixture was made realistic (its `setup.py` now reads
+the hidden blob, as the real attack's build script did) and `b05` became a true
+negative. Regression tests pin every fix. Reproduce with
+`tools/realworld/site_packages.sh`; see [docs/SCALE.md](docs/SCALE.md) for the
+throughput benchmark and the registry-scale features. Unit tests with scripted models show the guard handling
 each case: a manipulated model is overridden, hallucinated evidence is rejected,
 a reasoned dismissal clears `b05`, and grounded evidence catches `m07`.
 

@@ -56,7 +56,7 @@ type Report struct {
 	Files    int       `json:"files_scanned"`
 }
 
-// MaliciousThreshold: one high-severity finding, or three medium ones.
+// MaliciousThreshold: one high-severity behaviour, or three distinct medium ones.
 const MaliciousThreshold = 3
 
 const maxFileBytes = 2 << 20 // skip files larger than 2 MiB (logged as info)
@@ -65,6 +65,7 @@ const maxFileBytes = 2 << 20 // skip files larger than 2 MiB (logged as info)
 func Analyze(root string) (Report, error) {
 	rep := Report{Package: filepath.Base(root)}
 	hookFiles := installHookTargets(root)
+	buildText := map[string]string{} // build/install-time files, for the test-blob consumer check
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -94,20 +95,32 @@ func Analyze(root string) (Report, error) {
 			return err
 		}
 		rep.Files++
+		if hookFiles[rel] || isBuildFile(rel) {
+			buildText[rel] = string(data)
+		}
 		rep.Findings = append(rep.Findings, scanFile(rel, data, hookFiles[rel])...)
 		return nil
 	})
 	if err != nil {
 		return rep, err
 	}
+	escalateConsumedBlobs(rep.Findings, buildText)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		if rep.Findings[i].File != rep.Findings[j].File {
 			return rep.Findings[i].File < rep.Findings[j].File
 		}
 		return rep.Findings[i].Line < rep.Findings[j].Line
 	})
+	// Score distinct behaviours, not occurrences: a package that copies the
+	// environment in six places (pip does) has shown one behaviour, not six.
+	best := map[string]int{}
 	for _, f := range rep.Findings {
-		rep.Score += f.Severity.Weight()
+		if w := f.Severity.Weight(); w > best[f.Rule] {
+			best[f.Rule] = w
+		}
+	}
+	for _, w := range best {
+		rep.Score += w
 	}
 	rep.Verdict = "benign"
 	if rep.Score >= MaliciousThreshold {
@@ -199,4 +212,35 @@ func snippet(s string) string {
 		return s[:160] + "..."
 	}
 	return s
+}
+
+// isBuildFile reports files that run while a package is built or installed.
+func isBuildFile(rel string) bool {
+	base := strings.ToLower(filepath.Base(rel))
+	switch base {
+	case "setup.py", "makefile", "configure", "cmakelists.txt", "build.rs", "build.sh", "install.sh", "binding.gyp":
+		return true
+	}
+	ext := filepath.Ext(base)
+	return ext == ".m4" || ext == ".sh" || ext == ".ac" || ext == ".am"
+}
+
+// escalateConsumedBlobs raises a test-directory binary blob to high when build or
+// install code references it by name: hidden payloads only matter if something
+// extracts and runs them, which is how the xz-utils backdoor worked.
+func escalateConsumedBlobs(findings []Finding, buildText map[string]string) {
+	for i := range findings {
+		f := &findings[i]
+		if f.Rule != "SP-BINARY-BLOB" || !strings.Contains(f.Message, "test/fixture") {
+			continue
+		}
+		name := filepath.Base(f.File)
+		for file, text := range buildText {
+			if strings.Contains(text, name) {
+				f.Severity = High
+				f.Message += ", and build/install code (" + file + ") reads it (xz-utils pattern)"
+				break
+			}
+		}
+	}
 }

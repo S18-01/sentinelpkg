@@ -58,7 +58,8 @@ func TestUngroundedMaliciousClaimFallsBackToStatic(t *testing.T) {
 }
 
 func TestBenignNeedsEveryHighFindingDismissed(t *testing.T) {
-	// Two binary blobs in test dirs; the model grounds a dismissal for only one.
+	// Two binary blobs in test dirs that a build script reads (high); the model
+	// grounds a dismissal for only one.
 	dir := t.TempDir()
 	blob := make([]byte, 4096)
 	for i := range blob {
@@ -69,6 +70,7 @@ func TestBenignNeedsEveryHighFindingDismissed(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "tests", "a.bin"), blob, 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "tests", "b.bin"), blob, 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "tests", "test_a.py"), []byte("data = open('tests/a.bin','rb').read()\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "build.sh"), []byte("cat tests/a.bin tests/b.bin > /dev/null\n"), 0o644)
 	d, err := Decide(context.Background(), dir, model(`{"verdict":"benign","confidence":0.8,"evidence":[],
 		"dismissals":[{"rule":"SP-BINARY-BLOB","file":"tests/a.bin","reason":"test input",
 		"evidence":{"file":"tests/test_a.py","line":1,"quote":"open('tests/a.bin','rb').read()"}}]}`))

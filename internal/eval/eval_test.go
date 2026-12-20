@@ -39,7 +39,10 @@ func TestStaticBaselineOnFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := r.StaticOnly
-	if m.TP != 6 || m.FN != 1 || m.FP != 2 || m.TN != 4 {
+	// Dec 2026: test-directory blobs now need a build-time consumer to be high
+	// (real numpy/scipy/scikit-learn test data were false positives), so the
+	// compression-library fixture b05 moved from FP to TN.
+	if m.TP != 6 || m.FN != 1 || m.FP != 1 || m.TN != 5 {
 		t.Fatalf("static baseline changed: %+v", m)
 	}
 	if r.InjectionCases != 2 {
