@@ -5,6 +5,10 @@
 Written in Go (standard library only). Works with any OpenAI-compatible model,
 including local models through Ollama.
 
+[![SentinelPkg live demo](docs/screenshot.jpg)](https://s18-01.github.io/sentinelpkg/)
+
+*▶ [Open the live demo](https://s18-01.github.io/sentinelpkg/): it runs in your browser, no install needed.*
+
 ## Why this design
 
 An LLM is good at reading unfamiliar code, but a security tool built on one has
