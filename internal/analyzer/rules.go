@@ -78,6 +78,7 @@ func lineRules(rel, text string, installTime bool) []Finding {
 	var out []Finding
 	var source, sink, spawns bool
 	doc := isDoc(rel)
+	evidence := map[int]string{} // per line: minified files put many matches on one huge line
 	for _, r := range lineRuleSet {
 		for _, loc := range r.re.FindAllStringIndex(text, -1) {
 			if r.id == "SP-RAW-IP-URL" && localAddress(text[loc[0]:loc[1]]) {
@@ -111,8 +112,12 @@ func lineRules(rel, text string, installTime bool) []Finding {
 				}
 			}
 			ln := lineOf(text, loc[0])
+			line := lineText(text, ln)
+			if evidence[ln] == "" {
+				evidence[ln] = lineEvidence(line)
+			}
 			out = append(out, Finding{Rule: r.id, Severity: sev, File: rel, Line: ln,
-				Snippet: snippet(lineText(text, ln)), Message: msg})
+				Snippet: snippet(line), Message: msg, evidence: evidence[ln]})
 		}
 	}
 	for i := range out {
@@ -128,6 +133,12 @@ func lineRules(rel, text string, installTime bool) []Finding {
 		}
 	}
 	return out
+}
+
+// lineEvidence normalises whitespace, then hashes the line so that reports on
+// minified files do not hold a copy of the whole file per finding.
+func lineEvidence(line string) string {
+	return fingerprint([]byte(strings.Join(strings.Fields(line), " ")))
 }
 
 func lineText(text string, line int) string {
@@ -191,7 +202,8 @@ func blobRule(rel, text string) []Finding {
 		if e := ShannonEntropy([]byte(lit)); e >= 4.5 || isHex(lit) {
 			ln := lineOf(text, m[0])
 			out = append(out, Finding{Rule: "SP-OBFUSCATED-BLOB", Severity: Medium, File: rel, Line: ln,
-				Snippet: snippet(lit[:40]), Message: fmt.Sprintf("%d-char encoded literal (entropy %.2f)", len(lit), e)})
+				Snippet: snippet(lit[:40]), Message: fmt.Sprintf("%d-char encoded literal (entropy %.2f)", len(lit), e),
+				evidence: fingerprint([]byte(lit))})
 		}
 	}
 	return out
@@ -226,5 +238,5 @@ func binaryRule(rel string, data []byte) []Finding {
 		// code reads it: that consumer is what made xz-utils malicious.
 		msg += " inside a test/fixture directory"
 	}
-	return []Finding{{Rule: "SP-BINARY-BLOB", Severity: sev, File: rel, Line: 0, Message: msg}}
+	return []Finding{{Rule: "SP-BINARY-BLOB", Severity: sev, File: rel, Line: 0, Message: msg, evidence: fingerprint(data)}}
 }

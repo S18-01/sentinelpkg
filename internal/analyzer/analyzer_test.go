@@ -3,6 +3,7 @@ package analyzer
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,55 @@ func TestDiffReportsOnlyNewBehaviour(t *testing.T) {
 	}
 	if len(Diff(n, n)) != 0 {
 		t.Error("identical versions should produce no diff")
+	}
+}
+
+// diffPkgs analyses two versions of a package and returns the new findings.
+func diffPkgs(t *testing.T, oldFiles, newFiles map[string]string) []Finding {
+	t.Helper()
+	o, err := Analyze(writePkg(t, oldFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := Analyze(writePkg(t, newFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Diff(o, n)
+}
+
+func TestDiffComparesEvidenceNotJustRuleAndFile(t *testing.T) {
+	const flagged = `eval(Buffer.from("MSsx","base64").toString());`
+	const payload = `eval(Buffer.from("cGF5bG9hZA==","base64").toString());`
+	pad := strings.Repeat("var a=1;", 60) // pushes later code past the 160-char snippet
+	blob := func(c string) string { return `const x = "` + strings.Repeat("0123456789abcdef", 20) + c + "\";\n" }
+	js := func(s string) map[string]string { return map[string]string{"index.js": s} }
+	cases := []struct {
+		name     string
+		old, new map[string]string
+		want     []string
+	}{
+		{"new payload in a file that was already flagged", js(flagged + "\n"), js(flagged + "\n" + payload + "\n"), []string{"SP-DYNAMIC-EXEC"}},
+		{"second copy of a flagged line", js(flagged + "\n"), js(flagged + "\n" + flagged + "\n"), []string{"SP-DYNAMIC-EXEC"}},
+		{"payload swapped late in a minified line", js(pad + flagged), js(pad + payload), []string{"SP-DYNAMIC-EXEC"}},
+		{"encoded literal swapped after its first 40 characters", js(blob("a")), js(blob("b")), []string{"SP-OBFUSCATED-BLOB"}},
+		{"moved and re-indented code is not new", js(flagged + "\n"), js("\n\n  // comment\n    " + flagged + "\n"), nil},
+		{"removed code is not new", js(flagged + "\n" + payload + "\n"), js(payload + "\n"), nil},
+		{"unchanged code that now runs at install time",
+			map[string]string{"package.json": `{"name":"x"}`, "run.js": "fetch('https://example.com/x')\n"},
+			map[string]string{"package.json": `{"name":"x","scripts":{"postinstall":"node run.js"}}`, "run.js": "fetch('https://example.com/x')\n"},
+			[]string{"SP-INSTALL-HOOK", "SP-NETWORK-CALL"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			for _, f := range diffPkgs(t, c.old, c.new) {
+				got = append(got, f.Rule)
+			}
+			if strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 
