@@ -7,6 +7,8 @@ package analyzer
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"math"
@@ -45,6 +47,11 @@ type Finding struct {
 	Line     int      `json:"line"`
 	Snippet  string   `json:"snippet"`
 	Message  string   `json:"message"`
+
+	// evidence is the full matched line, literal or content hash. Snippet is
+	// shortened for display, which would hide a change late in a long line
+	// (minified code, encoded payloads); Diff compares this instead.
+	evidence string
 }
 
 // Report is the static result for one package.
@@ -204,6 +211,12 @@ func ShannonEntropy(b []byte) float64 {
 
 func lineOf(text string, offset int) int {
 	return strings.Count(text[:offset], "\n") + 1
+}
+
+// fingerprint is a short, stable stand-in for content that may be very large.
+func fingerprint(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func snippet(s string) string {

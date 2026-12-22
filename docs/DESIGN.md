@@ -83,6 +83,13 @@ but not the previous one. Compromised releases (event-stream, ua-parser-js,
 xz-utils) are usually trusted packages that suddenly gain a new behaviour, so
 "what changed" is a stronger signal than "what exists".
 
+Findings are matched on rule, file and evidence (the whole matched line, encoded
+literal or file hash, with whitespace collapsed), and each old finding explains
+only one new one. So a payload added to a file that already triggered the same
+rule is reported, as is code whose severity rose because a new install hook now
+runs it, while moved or re-indented code is not. The cost: editing a line that
+was already flagged reports it again, which is the safer direction to be wrong.
+
 ## Known limitations
 
 - Static rules are pattern-based; obfuscation designed against them (fixture
