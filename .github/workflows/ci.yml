@@ -20,6 +20,8 @@ jobs:
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race ./...
+      - name: Browser engine builds
+        run: GOOS=js GOARCH=wasm go build -o /dev/null ./cmd/wasm
 
       # Quality gate: a rule change may not lower recall on the regression
       # fixtures below the current baseline (6/7 detected without an LLM).

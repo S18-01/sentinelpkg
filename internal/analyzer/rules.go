@@ -79,7 +79,11 @@ func lineRules(rel, text string, installTime bool) []Finding {
 	var source, sink, spawns bool
 	doc := isDoc(rel)
 	evidence := map[int]string{} // per line: minified files put many matches on one huge line
+	folded := foldText(text)
 	for _, r := range lineRuleSet {
+		if !canMatch(r.id, folded) {
+			continue
+		}
 		for _, loc := range r.re.FindAllStringIndex(text, -1) {
 			if r.id == "SP-RAW-IP-URL" && localAddress(text[loc[0]:loc[1]]) {
 				continue
