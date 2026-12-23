@@ -70,15 +70,14 @@ const maxFileBytes = 2 << 20 // skip files larger than 2 MiB (logged as info)
 
 // Analyze walks root and applies every rule. It never executes package code.
 func Analyze(root string) (Report, error) {
-	rep := Report{Package: filepath.Base(root)}
-	hookFiles := installHookTargets(root)
-	buildText := map[string]string{} // build/install-time files, for the test-blob consumer check
+	manifest, _ := os.ReadFile(filepath.Join(root, "package.json"))
+	s := newScan(filepath.Base(root), manifest)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if name := d.Name(); name == ".git" || name == "node_modules" {
+			if skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -87,31 +86,76 @@ func Analyze(root string) (Report, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if info.Size() > maxFileBytes {
-			rep.Findings = append(rep.Findings, Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel,
-				Message: "file larger than 2 MiB skipped"})
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rep.Files++
-		if hookFiles[rel] || isBuildFile(rel) {
-			buildText[rel] = string(data)
-		}
-		rep.Findings = append(rep.Findings, scanFile(rel, data, hookFiles[rel])...)
-		return nil
+		return s.add(filepath.ToSlash(rel), info.Size(), func() ([]byte, error) { return os.ReadFile(path) })
 	})
 	if err != nil {
-		return rep, err
+		return s.rep, err
 	}
-	escalateConsumedBlobs(rep.Findings, buildText)
+	return s.finish(), nil
+}
+
+// AnalyzeFiles applies the same rules to a package held in memory, keyed by
+// slash-separated path. It lets the engine run where there is no file system,
+// such as a browser.
+func AnalyzeFiles(name string, files map[string][]byte) Report {
+	s := newScan(name, files["package.json"])
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+next:
+	for _, p := range paths {
+		dirs := strings.Split(p, "/")
+		for _, d := range dirs[:len(dirs)-1] {
+			if skipDir(d) {
+				continue next
+			}
+		}
+		data := files[p]
+		s.add(p, int64(len(data)), func() ([]byte, error) { return data, nil }) // cannot fail: data is in memory
+	}
+	return s.finish()
+}
+
+func skipDir(name string) bool { return name == ".git" || name == "node_modules" }
+
+// scan accumulates one package's findings, whatever its files are read from.
+type scan struct {
+	rep       Report
+	hookFiles map[string]bool
+	buildText map[string]string // build/install-time files, for the test-blob consumer check
+}
+
+func newScan(name string, manifest []byte) *scan {
+	return &scan{rep: Report{Package: name}, hookFiles: installHookTargets(manifest), buildText: map[string]string{}}
+}
+
+func (s *scan) add(rel string, size int64, read func() ([]byte, error)) error {
+	if size > maxFileBytes {
+		s.rep.Findings = append(s.rep.Findings, Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel,
+			Message: "file larger than 2 MiB skipped"})
+		return nil
+	}
+	data, err := read()
+	if err != nil {
+		return err
+	}
+	s.rep.Files++
+	if s.hookFiles[rel] || isBuildFile(rel) {
+		s.buildText[rel] = string(data)
+	}
+	s.rep.Findings = append(s.rep.Findings, scanFile(rel, data, s.hookFiles[rel])...)
+	return nil
+}
+
+func (s *scan) finish() Report {
+	rep := s.rep
+	escalateConsumedBlobs(rep.Findings, s.buildText)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		if rep.Findings[i].File != rep.Findings[j].File {
 			return rep.Findings[i].File < rep.Findings[j].File
@@ -133,7 +177,7 @@ func Analyze(root string) (Report, error) {
 	if rep.Score >= MaliciousThreshold {
 		rep.Verdict = "malicious"
 	}
-	return rep, nil
+	return rep
 }
 
 func scanFile(rel string, data []byte, hookTarget bool) []Finding {
@@ -158,16 +202,12 @@ func scanFile(rel string, data []byte, hookTarget bool) []Finding {
 
 // installHookTargets returns files that package.json install hooks execute,
 // e.g. "postinstall": "node scripts/setup.js" -> scripts/setup.js.
-func installHookTargets(root string) map[string]bool {
+func installHookTargets(manifest []byte) map[string]bool {
 	targets := map[string]bool{}
-	data, err := os.ReadFile(filepath.Join(root, "package.json"))
-	if err != nil {
-		return targets
-	}
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
-	if json.Unmarshal(data, &pkg) != nil {
+	if json.Unmarshal(manifest, &pkg) != nil {
 		return targets
 	}
 	for _, hook := range []string{"preinstall", "install", "postinstall"} {

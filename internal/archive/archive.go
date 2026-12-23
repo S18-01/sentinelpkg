@@ -12,6 +12,7 @@ package archive
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -57,22 +58,113 @@ func Extract(src string, lim Limits) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	n := strings.ToLower(src)
-	switch {
-	case strings.HasSuffix(n, ".whl"), strings.HasSuffix(n, ".zip"):
-		err = extractZip(src, dst, lim)
-	case strings.HasSuffix(n, ".tgz"), strings.HasSuffix(n, ".tar.gz"):
-		err = extractTar(src, dst, lim, true)
-	case strings.HasSuffix(n, ".tar"):
-		err = extractTar(src, dst, lim, false)
-	default:
-		err = ErrUnsupported
-	}
+	err = extractFile(src, diskDest(dst), lim)
 	if err != nil {
 		os.RemoveAll(dst)
 		return "", fmt.Errorf("%s: %w", filepath.Base(src), err)
 	}
 	return singleRoot(dst), nil
+}
+
+func extractFile(src string, dst dest, lim Limits) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return unpack(src, f, info.Size(), dst, lim)
+}
+
+// ExtractMemory unpacks an archive already held in memory, under the same
+// rules and limits as Extract, and returns its files keyed by slash-separated
+// path. A lone top-level directory is stripped.
+func ExtractMemory(name string, data []byte, lim Limits) (map[string][]byte, error) {
+	m := memDest{}
+	if err := unpack(name, bytes.NewReader(data), int64(len(data)), m, lim); err != nil {
+		return nil, fmt.Errorf("%s: %w", path.Base(name), err)
+	}
+	return stripRoot(m), nil
+}
+
+type source interface {
+	io.Reader
+	io.ReaderAt
+}
+
+func unpack(name string, src source, size int64, dst dest, lim Limits) error {
+	b := &budget{lim: lim}
+	switch n := strings.ToLower(name); {
+	case strings.HasSuffix(n, ".whl"), strings.HasSuffix(n, ".zip"):
+		return unpackZip(src, size, dst, b)
+	case strings.HasSuffix(n, ".tgz"), strings.HasSuffix(n, ".tar.gz"):
+		g, err := gzip.NewReader(src)
+		if err != nil {
+			return err
+		}
+		defer g.Close()
+		return unpackTar(g, dst, b)
+	case strings.HasSuffix(n, ".tar"):
+		return unpackTar(src, dst, b)
+	}
+	return ErrUnsupported
+}
+
+// dest receives entries whose names have already been checked by safeName.
+type dest interface {
+	dir(name string) error
+	create(name string) (io.WriteCloser, error)
+}
+
+type diskDest string
+
+func (d diskDest) path(name string) string { return filepath.Join(string(d), filepath.FromSlash(name)) }
+
+func (d diskDest) dir(name string) error { return os.MkdirAll(d.path(name), 0o755) }
+
+func (d diskDest) create(name string) (io.WriteCloser, error) {
+	p := d.path(name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) // never executable
+}
+
+type memDest map[string][]byte
+
+func (m memDest) dir(string) error { return nil }
+
+func (m memDest) create(name string) (io.WriteCloser, error) { return &memFile{m: m, name: name}, nil }
+
+type memFile struct {
+	bytes.Buffer
+	m    memDest
+	name string
+}
+
+func (f *memFile) Close() error {
+	f.m[f.name] = f.Bytes()
+	return nil
+}
+
+// stripRoot is singleRoot for in-memory packages.
+func stripRoot(m map[string][]byte) map[string][]byte {
+	root := ""
+	for name := range m {
+		i := strings.IndexByte(name, '/')
+		if i < 0 || (root != "" && name[:i+1] != root) {
+			return m
+		}
+		root = name[:i+1]
+	}
+	out := make(map[string][]byte, len(m))
+	for name, data := range m {
+		out[strings.TrimPrefix(name, root)] = data
+	}
+	return out
 }
 
 // Cleanup removes a directory returned by Extract (which may be one level below the temp root).
@@ -89,8 +181,8 @@ func Cleanup(dir string) {
 	}
 }
 
-// safeJoin maps an archive entry name to a path inside dst, or fails.
-func safeJoin(dst, name string) (string, error) {
+// safeName cleans an archive entry name, or fails if it would leave the destination.
+func safeName(name string) (string, error) {
 	name = strings.ReplaceAll(name, "\\", "/")
 	if name == "" || strings.HasPrefix(name, "/") || (len(name) > 1 && name[1] == ':') {
 		return "", ErrTraversal
@@ -99,12 +191,7 @@ func safeJoin(dst, name string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", ErrTraversal
 	}
-	p := filepath.Join(dst, filepath.FromSlash(clean))
-	rel, err := filepath.Rel(dst, p)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", ErrTraversal
-	}
-	return p, nil
+	return clean, nil
 }
 
 type budget struct {
@@ -122,11 +209,8 @@ func (b *budget) entry() error {
 }
 
 // write copies at most MaxFileBytes and the remaining total budget; exceeding either fails.
-func (b *budget) write(p string, r io.Reader) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) // never executable
+func (b *budget) write(dst dest, name string, r io.Reader) error {
+	f, err := dst.create(name)
 	if err != nil {
 		return err
 	}
@@ -146,24 +230,22 @@ func (b *budget) write(p string, r io.Reader) error {
 	return nil
 }
 
-func extractZip(src, dst string, lim Limits) error {
-	zr, err := zip.OpenReader(src)
+func unpackZip(src io.ReaderAt, size int64, dst dest, b *budget) error {
+	zr, err := zip.NewReader(src, size)
 	if err != nil {
 		return err
 	}
-	defer zr.Close()
-	b := &budget{lim: lim}
 	for _, f := range zr.File {
 		if err := b.entry(); err != nil {
 			return err
 		}
-		p, err := safeJoin(dst, f.Name)
+		name, err := safeName(f.Name)
 		if err != nil {
 			return err
 		}
 		mode := f.Mode()
 		if mode.IsDir() {
-			if err := os.MkdirAll(p, 0o755); err != nil {
+			if err := dst.dir(name); err != nil {
 				return err
 			}
 			continue
@@ -175,7 +257,7 @@ func extractZip(src, dst string, lim Limits) error {
 		if err != nil {
 			return err
 		}
-		err = b.write(p, rc)
+		err = b.write(dst, name, rc)
 		rc.Close()
 		if err != nil {
 			return err
@@ -184,23 +266,8 @@ func extractZip(src, dst string, lim Limits) error {
 	return nil
 }
 
-func extractTar(src, dst string, lim Limits, gz bool) error {
-	fh, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer fh.Close()
-	var r io.Reader = fh
-	if gz {
-		g, err := gzip.NewReader(fh)
-		if err != nil {
-			return err
-		}
-		defer g.Close()
-		r = g
-	}
+func unpackTar(r io.Reader, dst dest, b *budget) error {
 	tr := tar.NewReader(r)
-	b := &budget{lim: lim}
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -215,17 +282,17 @@ func extractTar(src, dst string, lim Limits, gz bool) error {
 		if h.Typeflag == tar.TypeXGlobalHeader || h.Typeflag == tar.TypeXHeader {
 			continue
 		}
-		p, err := safeJoin(dst, h.Name)
+		name, err := safeName(h.Name)
 		if err != nil {
 			return err
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(p, 0o755); err != nil {
+			if err := dst.dir(name); err != nil {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
-			if err := b.write(p, tr); err != nil {
+			if err := b.write(dst, name, tr); err != nil {
 				return err
 			}
 		default: // symlinks, hard links, devices, FIFOs: skipped
