@@ -44,6 +44,14 @@ func isCode(rel string) bool {
 	return false
 }
 
+func isScript(rel string) bool {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".js", ".cjs", ".mjs", ".py":
+		return true
+	}
+	return false
+}
+
 // isComment reports a line that is only a comment in the file's own language.
 func isComment(rel, line string) bool {
 	line = strings.TrimSpace(line)

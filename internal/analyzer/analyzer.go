@@ -67,7 +67,10 @@ type Report struct {
 // MaliciousThreshold: one high-severity behaviour, or three distinct medium ones.
 const MaliciousThreshold = 3
 
-const maxFileBytes = 2 << 20 // skip files larger than 2 MiB (logged as info)
+const (
+	maxFileBytes = 2 << 20  // skip files larger than 2 MiB (logged as info)...
+	maxHookBytes = 16 << 20 // ...unless they run at install: npm worms ship as multi-megabyte bundles
+)
 
 // Analyze walks root and applies every rule. It never executes package code.
 func Analyze(root string) (Report, error) {
@@ -131,18 +134,28 @@ type scan struct {
 	hookFiles map[string]bool
 	buildText map[string]string // build/install-time files, for the test-blob consumer check
 
+	hasHook     bool // package.json runs something at install
 	testsLoaded bool // shipped code imports, opens or runs something in a test folder
 }
 
 func newScan(name string, manifest []byte) *scan {
-	return &scan{rep: Report{Package: name}, hookFiles: installHookTargets(manifest), buildText: map[string]string{}}
+	return &scan{rep: Report{Package: name}, hookFiles: installHookTargets(manifest), hasHook: hasInstallHook(string(manifest)), buildText: map[string]string{}}
 }
 
 func (s *scan) add(rel string, size int64, read func() ([]byte, error)) error {
+	hook := s.hookFiles[rel]
 	if size > maxFileBytes {
-		s.rep.Findings = append(s.rep.Findings, Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel,
-			Message: "file larger than 2 MiB skipped"})
-		return nil
+		f := Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel, Message: "file larger than 2 MiB skipped"}
+		switch {
+		case hook:
+			f.Severity, f.Message = High, "an install hook runs a script larger than 2 MiB"
+		case s.hasHook && isScript(rel):
+			f.Severity, f.Message = Medium, "script larger than 2 MiB in a package that runs code at install"
+		}
+		s.rep.Findings = append(s.rep.Findings, f)
+		if !hook || size > maxHookBytes {
+			return nil
+		}
 	}
 	data, err := read()
 	if err != nil {
@@ -188,6 +201,7 @@ func scanFile(rel string, data []byte, hookTarget bool) []Finding {
 	installTime := hookTarget || isSetupPy(rel, text) || (base == "package.json" && hasInstallHook(text))
 	if base == "package.json" {
 		out = append(out, installHookRule(rel, text)...)
+		out = append(out, remoteDependencyRule(rel, text)...)
 	}
 	if base == "setup.py" {
 		out = append(out, setupPyRule(rel, text)...)

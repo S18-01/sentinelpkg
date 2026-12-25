@@ -3,8 +3,10 @@ package analyzer
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -216,13 +218,13 @@ func obfuscatorRule(rel, text string, installTime bool) []Finding {
 	if len(locs) < 30 {
 		return nil
 	}
-	sev, msg := Medium, "deliberately obfuscated JavaScript"
+	msg := "deliberately obfuscated JavaScript"
 	if installTime {
-		sev, msg = High, msg+" that runs during installation"
+		msg += " that runs during installation"
 	}
 	ln := lineOf(text, locs[0][0])
 	line := lineText(text, ln)
-	return []Finding{{Rule: "SP-OBFUSCATED-CODE", Severity: sev, File: rel, Line: ln,
+	return []Finding{{Rule: "SP-OBFUSCATED-CODE", Severity: High, File: rel, Line: ln,
 		Snippet: snippet(line), Message: msg, evidence: lineEvidence(line)}}
 }
 
@@ -242,6 +244,32 @@ func lineText(text string, line int) string {
 
 // Install hooks: allow common, benign build steps; flag anything else.
 var benignHook = regexp.MustCompile(`^(node-gyp(-build)?\s+rebuild|node-gyp-build|prebuild-install(\s|$)|husky(\s+install)?|tsc(\s|$)|npm run build|patch-package|ngcc|opencollective-postinstall|echo\s)`)
+
+// A dependency on a git repository or a URL is fetched outside the registry: no
+// scanner of registry packages sees it, and its prepare script runs on install.
+func remoteDependencyRule(rel, text string) []Finding {
+	var pkg struct {
+		Dependencies         map[string]string `json:"dependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
+	}
+	if rel != "package.json" || json.Unmarshal([]byte(text), &pkg) != nil {
+		return nil
+	}
+	for _, deps := range []map[string]string{pkg.Dependencies, pkg.OptionalDependencies} {
+		for _, name := range slices.Sorted(maps.Keys(deps)) {
+			if !remoteSource.MatchString(deps[name]) {
+				continue
+			}
+			ln := lineOf(text, max(0, strings.Index(text, deps[name])))
+			line := lineText(text, ln)
+			return []Finding{{Rule: "SP-REMOTE-DEPENDENCY", Severity: Medium, File: rel, Line: ln, Snippet: snippet(line),
+				Message: "installs a dependency from outside the registry", evidence: lineEvidence(line)}}
+		}
+	}
+	return nil
+}
+
+var remoteSource = regexp.MustCompile(`(?i)^(git(\+\w+)?:|git@|github:|gitlab:|bitbucket:|https?:|[\w.-]+/[\w.-]+(#|$))`)
 
 // Commands that have no place in an install hook: they download, or send out who installed.
 var fetchingHook = regexp.MustCompile(`(?i)(^|[\s;&|(` + "`" + `$])(curl|wget|nslookup|dig|certutil|powershell(\.exe)?|whoami|hostname)(\s|$|\))`)

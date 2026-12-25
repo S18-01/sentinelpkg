@@ -2,7 +2,7 @@
 
     python3 compare.py LABELS MAL_BEFORE MAL_AFTER FRESH_BEFORE FRESH_AFTER REPORT.json
 """
-import collections, json, sys
+import collections, json, os, sys
 
 labels = json.load(open(sys.argv[1]))
 load = lambda p: {r["input"].split("/")[-1]: r for r in map(json.loads, open(p)) if not r.get("error")}
@@ -36,7 +36,27 @@ tune = [c for c in cases if labels[c]["half"] == "tune"]
 lost = [c for c in tune if hit(mal[0][c]) and not hit(mal[1][c])]
 missed = [c for c in tune if not hit(mal[1][c])]
 notice("Tune half: newly missed", [show(c, 0) + "  ->  " + show(c, 1).split(" score ")[1] for c in lost[:60]] or ["none"])
-notice("Tune half: still missed", [f"{len(missed)} in total"] + [show(c, 1) for c in missed[:60]])
+
+
+def shape(c):
+    """What the package runs on install and its largest files, to see why it was missed."""
+    root = os.path.join(os.path.dirname(sys.argv[1]), "mal", c)
+    sizes = sorted(((os.path.getsize(p), os.path.relpath(p, root)) for d, _, fs in os.walk(root) for f in fs
+                    if not os.path.islink(p := os.path.join(d, f))), reverse=True)
+    hooks = remote = ""
+    try:
+        m = json.load(open(os.path.join(root, "package.json")))
+        hooks = "; ".join(f"{k}={str(v)[:70]}" for k, v in (m.get("scripts") or {}).items() if k in ("preinstall", "install", "postinstall", "prepare"))
+        deps = {**(m.get("dependencies") or {}), **(m.get("optionalDependencies") or {})}
+        remote = " ".join(f"{k}:{str(v)[:50]}" for k, v in deps.items() if ":" in str(v) or "/" in str(v))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return f"{len(sizes)} files, " + " ".join(f"{n[-32:]}={s//1024}k" for s, n in sizes[:4]) + f" | {hooks} | {remote[:120]}"
+
+
+for group in sorted({(labels[c]["ecosystem"], labels[c]["kind"]) for c in missed}):
+    these = [c for c in missed if (labels[c]["ecosystem"], labels[c]["kind"]) == group]
+    notice("Tune half: still missed, " + "/".join(group), [f"{len(these)} in total"] + [show(c, 1).split("/", 2)[2] + " | " + shape(c) for c in these[:45]])
 
 n, b, a = rows["holdout"]
 json.dump({"malware": {k: dict(zip(("packages", "before", "after"), v)) for k, v in rows.items()},
