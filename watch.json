@@ -1,0 +1,60 @@
+{
+ "updated": "2026-12-25T16:16:03Z",
+ "since": "2026-12-25",
+ "engine": "0.2.0",
+ "threshold": 3,
+ "total": {
+  "scanned": 268,
+  "files": 75186,
+  "flagged": 14
+ },
+ "days": [
+  {
+   "day": "2026-12-25",
+   "pypi": 130,
+   "npm": 138,
+   "scanned": 268,
+   "files": 75186,
+   "skipped": 14,
+   "flagged": 14,
+   "signals": {
+    "SP-BINARY-BLOB": 3,
+    "SP-DYNAMIC-EXEC": 1,
+    "SP-EXFIL-ENDPOINT": 2,
+    "SP-OBFUSCATED-BLOB": 5,
+    "SP-PROMPT-INJECTION": 6,
+    "SP-RAW-IP-URL": 3,
+    "SP-SECRET-HARVEST": 1,
+    "SP-SENSITIVE-ACCESS": 11,
+    "SP-SHELL-DOWNLOAD": 9
+   }
+  }
+ ],
+ "signals": [
+  [
+   "SP-SENSITIVE-ACCESS",
+   11
+  ],
+  [
+   "SP-SHELL-DOWNLOAD",
+   9
+  ],
+  [
+   "SP-PROMPT-INJECTION",
+   6
+  ],
+  [
+   "SP-OBFUSCATED-BLOB",
+   5
+  ],
+  [
+   "SP-BINARY-BLOB",
+   3
+  ],
+  [
+   "SP-RAW-IP-URL",
+   3
+  ]
+ ],
+ "confirmed": []
+}
