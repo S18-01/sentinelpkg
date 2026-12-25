@@ -1,0 +1,80 @@
+name: daily-watch
+
+# Scans the packages PyPI and npm received most recently. The scan handles hostile
+# input, so it has read-only access; only the second job may write, and it never
+# touches a package.
+on:
+  schedule:
+    - cron: "17 10 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cmd/sentinelpkg/daily.go", "internal/**", "watch/**", ".github/workflows/daily.yml"]
+  pull_request:
+    paths: ["cmd/sentinelpkg/daily.go", "internal/daily/**", "internal/registry/**", ".github/workflows/daily.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-watch-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Read what was published before
+        run: |
+          if git ls-remote --exit-code --heads origin watch-data >/dev/null; then
+            git fetch -q --depth 1 origin watch-data
+            git show FETCH_HEAD:watch.json > previous.json
+          fi
+      - run: go run ./cmd/sentinelpkg daily --previous previous.json --public watch.json --review review.json
+      - run: cat watch.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watch-public
+          path: watch.json
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-list
+          path: review.json
+          retention-days: 14
+
+  publish:
+    needs: scan
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: watch-public
+          path: /tmp/new
+      - name: Publish the summary on its own branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin watch-data >/dev/null; then
+            git fetch -q --depth 1 origin watch-data
+            git checkout -q -B watch-data FETCH_HEAD
+          else
+            git checkout -q --orphan watch-data
+            git rm -rfq .
+          fi
+          cp /tmp/new/watch.json watch.json
+          git add watch.json
+          git commit -qm "Daily watch $(date -u +%F)"
+          git push -q origin watch-data

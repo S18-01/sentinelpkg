@@ -9,6 +9,7 @@
 //	sentinelpkg attest <results.jsonl> [--subject NAME --digest SHA256]
 //	sentinelpkg fetch --ecosystem pypi|npm --top N --out corpus/
 //	sentinelpkg watch [--interval 60s] [--out watch.jsonl] [--once]
+//	sentinelpkg daily --public watch.json --review review.json [--previous watch.json]
 //
 // scan also accepts an archive (.tgz, .tar.gz, .whl, .zip) and --format sarif.
 //
@@ -58,6 +59,8 @@ func main() {
 		code = cmdFetch(os.Args[2:])
 	case "watch":
 		code = cmdWatch(os.Args[2:])
+	case "daily":
+		code = cmdDaily(os.Args[2:])
 	case "version":
 		fmt.Println("sentinelpkg", Version)
 	default:
@@ -67,7 +70,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sentinelpkg scan|diff|eval|compare|batch|attest|fetch|watch|version ... (see package doc)")
+	fmt.Fprintln(os.Stderr, "usage: sentinelpkg scan|diff|eval|compare|batch|attest|fetch|watch|daily|version ... (see package doc)")
 	os.Exit(2)
 }
 
