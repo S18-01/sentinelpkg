@@ -54,6 +54,20 @@ export SENTINEL_LLM_BASE_URL=https://api.openai.com/v1 SENTINEL_LLM_API_KEY=... 
 ./sentinelpkg compare results/llama.json results/gpt4omini.json --max-recall-drop 0.02
 ```
 
+## Daily watch of brand-new packages
+
+Every day [a scheduled job](.github/workflows/daily.yml) reads the newest-package feeds of PyPI and
+npm, verifies each download against the registry's digest and scans it. Nothing is installed or run.
+
+```bash
+./sentinelpkg daily --public watch.json --review review.json
+```
+
+- **`watch.json`** is public, on the [`watch-data`](https://github.com/S18-01/sentinelpkg/tree/watch-data) branch: counts and rule names only.
+- **`review.json`** lists the flagged packages by name, as an artifact of each run. A flag is a reason to
+  look, not a verdict, so no name is published until a person has confirmed it and added it to
+  [`watch/confirmed.json`](watch/confirmed.json) with a link to the report.
+
 ## Results
 
 ### Regression fixtures (synthetic, defanged, 13 packages, static rules only)

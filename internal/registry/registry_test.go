@@ -125,3 +125,27 @@ func TestTopPyPI(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+func TestNewestPackageFeeds(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rss/packages.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<rss><channel><item><link>https://pypi.org/project/new-lib/</link></item><item><link>https://pypi.org/project/../../evil</link></item></channel></rss>`)
+	})
+	mux.HandleFunc("/registry/_changes", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("since") != "982" {
+			t.Errorf("since: %s", r.URL.RawQuery)
+		}
+		fmt.Fprint(w, `{"results":[{"id":"old"},{"id":"gone","deleted":true},{"id":"@scope/a"},{"id":"b"},{"id":"@scope/a"}]}`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"update_seq":1000}`) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New()
+	c.PyPIBase, c.NPMFeed = srv.URL, srv.URL
+	if got, err := c.PyPINew(context.Background()); err != nil || fmt.Sprint(got) != "[{new-lib }]" {
+		t.Fatalf("pypi: %v %v", got, err)
+	}
+	if got, err := c.NPMRecent(context.Background(), 3); err != nil || fmt.Sprint(got) != "[{@scope/a } {b } {old }]" {
+		t.Fatalf("npm: %v %v", got, err)
+	}
+}

@@ -44,13 +44,14 @@ type Client struct {
 	HTTP        *http.Client
 	PyPIBase    string // https://pypi.org
 	NPMBase     string // https://registry.npmjs.org
+	NPMFeed     string // https://replicate.npmjs.com, npm's public change feed
 	MaxDownload int64
 	UserAgent   string
 }
 
 func New() *Client {
 	return &Client{HTTP: &http.Client{Timeout: 60 * time.Second}, PyPIBase: "https://pypi.org",
-		NPMBase: "https://registry.npmjs.org", MaxDownload: 200 << 20,
+		NPMBase: "https://registry.npmjs.org", NPMFeed: "https://replicate.npmjs.com", MaxDownload: 200 << 20,
 		UserAgent: "sentinelpkg (+https://github.com/S18-01/sentinelpkg)"}
 }
 
@@ -105,6 +106,67 @@ func (c *Client) PyPIRecent(ctx context.Context) ([]Release, error) {
 	for _, it := range feed.Items {
 		if f := strings.Fields(it.Title); len(f) == 2 {
 			out = append(out, Release{f[0], f[1]})
+		}
+	}
+	return out, nil
+}
+
+var projectLink = regexp.MustCompile(`/project/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)/?$`)
+
+// PyPINew reads PyPI's "newest packages" feed: projects that did not exist before.
+// The version is left empty, which means the latest one.
+func (c *Client) PyPINew(ctx context.Context) ([]Release, error) {
+	resp, err := c.get(ctx, c.PyPIBase+"/rss/packages.xml")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var feed struct {
+		Items []struct {
+			Link string `xml:"link"`
+		} `xml:"channel>item"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&feed); err != nil {
+		return nil, err
+	}
+	var out []Release
+	for _, it := range feed.Items {
+		if m := projectLink.FindStringSubmatch(strings.TrimSpace(it.Link)); m != nil {
+			out = append(out, Release{m[1], ""})
+		}
+	}
+	return out, nil
+}
+
+// NPMRecent returns up to n packages that changed most recently, newest first, from
+// npm's public change feed. The version is left empty, which means the latest one.
+func (c *Client) NPMRecent(ctx context.Context, n int) ([]Release, error) {
+	var head struct {
+		UpdateSeq int64 `json:"update_seq"`
+	}
+	if err := c.getJSON(ctx, c.NPMFeed+"/", &head); err != nil {
+		return nil, err
+	}
+	if head.UpdateSeq <= 0 {
+		return nil, errors.New("npm feed: no sequence number")
+	}
+	window := int64(n * 6) // some changes repeat a package or remove one
+	var page struct {
+		Results []struct {
+			ID      string `json:"id"`
+			Deleted bool   `json:"deleted"`
+		} `json:"results"`
+	}
+	u := fmt.Sprintf("%s/registry/_changes?since=%d&limit=%d", c.NPMFeed, max(0, head.UpdateSeq-window), window)
+	if err := c.getJSON(ctx, u, &page); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []Release
+	for i := len(page.Results) - 1; i >= 0 && len(out) < n; i-- {
+		if r := page.Results[i]; !r.Deleted && r.ID != "" && !seen[r.ID] {
+			seen[r.ID] = true
+			out = append(out, Release{r.ID, ""})
 		}
 	}
 	return out, nil
