@@ -90,15 +90,26 @@ rule is reported, as is code whose severity rose because a new install hook now
 runs it, while moved or re-indented code is not. The cost: editing a line that
 was already flagged reports it again, which is the safer direction to be wrong.
 
+## Talking versus doing
+
+The scan of brand-new packages showed that most flags were text a package *talks
+about*: `curl | sh` in an install hint, `~/.ssh/id_rsa` in a deny list, attack strings
+in a security tool's tests. `internal/analyzer/context.go` lowers a match only when it
+cannot run where it stands, and `context_test.go` pairs every such case with the
+malicious version of the same text, which must stay flagged.
+
 ## Known limitations
 
 - Static rules are pattern-based; obfuscation designed against them (fixture
   m07) gets through unless the LLM catches it.
-- The prompt-injection rule also fires on security tools that *document*
-  injection strings (fixture b06). We accept this false positive: we would
-  rather review a prompt-security library by hand than let injection text
-  reach production unreviewed.
+- Context can be abused. Test files count in full when shipped code imports, opens or
+  runs them, but a path assembled at run time hides that link. Weak signals spread
+  over many files of a padded package no longer add up. Strong behaviours are never
+  lowered by either rule: decoded-code execution, install hooks and `.pth` loaders.
+- A generic "ignore previous instructions" is a weak signal unless the text around it
+  addresses a reviewer. The LLM guard still treats every such match as injection.
+- Matches lowered to info are not reported by `diff`.
 - No dynamic analysis (sandboxed install with network/syscall tracing). That is
   the natural next layer for packages the static and LLM stages disagree on.
-- The fixture dataset is small and synthetic. Real numbers come from
-  `tools/build_dataset.sh`.
+- The fixture dataset is small and synthetic. Numbers on real malware come from the
+  detection workflow; see the README.

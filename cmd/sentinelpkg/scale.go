@@ -18,7 +18,7 @@ import (
 )
 
 // Version is reported in SARIF and attestations.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // sentinelpkg batch <dir> [--workers N] [--out results.jsonl] [--summary summary.json]
 func cmdBatch(args []string) int {

@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -66,7 +67,10 @@ type Report struct {
 // MaliciousThreshold: one high-severity behaviour, or three distinct medium ones.
 const MaliciousThreshold = 3
 
-const maxFileBytes = 2 << 20 // skip files larger than 2 MiB (logged as info)
+const (
+	maxFileBytes = 2 << 20  // skip files larger than 2 MiB (logged as info)...
+	maxHookBytes = 16 << 20 // ...unless they run at install: npm worms ship as multi-megabyte bundles
+)
 
 // Analyze walks root and applies every rule. It never executes package code.
 func Analyze(root string) (Report, error) {
@@ -129,17 +133,29 @@ type scan struct {
 	rep       Report
 	hookFiles map[string]bool
 	buildText map[string]string // build/install-time files, for the test-blob consumer check
+
+	hasHook     bool // package.json runs something at install
+	testsLoaded bool // shipped code imports, opens or runs something in a test folder
 }
 
 func newScan(name string, manifest []byte) *scan {
-	return &scan{rep: Report{Package: name}, hookFiles: installHookTargets(manifest), buildText: map[string]string{}}
+	return &scan{rep: Report{Package: name}, hookFiles: installHookTargets(manifest), hasHook: hasInstallHook(string(manifest)), buildText: map[string]string{}}
 }
 
 func (s *scan) add(rel string, size int64, read func() ([]byte, error)) error {
+	hook := s.hookFiles[rel] || rel == "setup.py"
 	if size > maxFileBytes {
-		s.rep.Findings = append(s.rep.Findings, Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel,
-			Message: "file larger than 2 MiB skipped"})
-		return nil
+		f := Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel, Message: "file larger than 2 MiB skipped"}
+		switch {
+		case hook:
+			f.Severity, f.Message = High, "an install hook runs a script larger than 2 MiB"
+		case s.hasHook && isScript(rel):
+			f.Severity, f.Message = Medium, "script larger than 2 MiB in a package that runs code at install"
+		}
+		s.rep.Findings = append(s.rep.Findings, f)
+		if !hook || size > maxHookBytes {
+			return nil
+		}
 	}
 	data, err := read()
 	if err != nil {
@@ -149,30 +165,24 @@ func (s *scan) add(rel string, size int64, read func() ([]byte, error)) error {
 	if s.hookFiles[rel] || isBuildFile(rel) {
 		s.buildText[rel] = string(data)
 	}
+	if !s.testsLoaded && isCode(rel) && !isTest(rel) && loadsTests.Match(data) {
+		s.testsLoaded = true
+	}
 	s.rep.Findings = append(s.rep.Findings, scanFile(rel, data, s.hookFiles[rel])...)
 	return nil
 }
 
 func (s *scan) finish() Report {
+	escalateConsumedBlobs(s.rep.Findings, s.buildText)
+	s.lowerTests()
 	rep := s.rep
-	escalateConsumedBlobs(rep.Findings, s.buildText)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		if rep.Findings[i].File != rep.Findings[j].File {
 			return rep.Findings[i].File < rep.Findings[j].File
 		}
 		return rep.Findings[i].Line < rep.Findings[j].Line
 	})
-	// Score distinct behaviours, not occurrences: a package that copies the
-	// environment in six places (pip does) has shown one behaviour, not six.
-	best := map[string]int{}
-	for _, f := range rep.Findings {
-		if w := f.Severity.Weight(); w > best[f.Rule] {
-			best[f.Rule] = w
-		}
-	}
-	for _, w := range best {
-		rep.Score += w
-	}
+	rep.Score = s.score()
 	rep.Verdict = "benign"
 	if rep.Score >= MaliciousThreshold {
 		rep.Verdict = "malicious"
@@ -188,20 +198,34 @@ func scanFile(rel string, data []byte, hookTarget bool) []Finding {
 	var out []Finding
 	base := strings.ToLower(filepath.Base(rel))
 	// Code runs at install time if it is setup.py or a file an npm install hook executes.
-	installTime := hookTarget || base == "setup.py" || (base == "package.json" && hasInstallHook(text))
+	installTime := hookTarget || isSetupPy(rel, text) || (base == "package.json" && hasInstallHook(text))
 	if base == "package.json" {
 		out = append(out, installHookRule(rel, text)...)
+		out = append(out, remoteDependencyRule(rel, text)...)
 	}
 	if base == "setup.py" {
 		out = append(out, setupPyRule(rel, text)...)
 	}
+	if strings.HasSuffix(base, ".pth") {
+		out = append(out, pthRule(rel, text)...)
+	}
+	out = append(out, obfuscatorRule(rel, text, installTime)...)
 	out = append(out, lineRules(rel, text, installTime)...)
-	out = append(out, blobRule(rel, text)...)
+	out = append(out, blobRule(rel, text, installTime)...)
 	return out
 }
 
+var usesSetuptools = regexp.MustCompile(`\b(setuptools|distutils)\b|\bsetup\s*\(`)
+
+// isSetupPy tells the setup.py that pip runs from a module that is only called setup.py,
+// such as the "setup" command of a CLI.
+func isSetupPy(rel, text string) bool {
+	return rel == "setup.py" || (strings.EqualFold(filepath.Base(rel), "setup.py") && usesSetuptools.MatchString(text))
+}
+
 // installHookTargets returns files that package.json install hooks execute,
-// e.g. "postinstall": "node scripts/setup.js" -> scripts/setup.js.
+// e.g. "postinstall": "node scripts/setup.js" -> scripts/setup.js. Node also accepts
+// "node scripts/setup" and "node .", so those are resolved the way Node resolves them.
 func installHookTargets(manifest []byte) map[string]bool {
 	targets := map[string]bool{}
 	var pkg struct {
@@ -211,8 +235,15 @@ func installHookTargets(manifest []byte) map[string]bool {
 		return targets
 	}
 	for _, hook := range []string{"preinstall", "install", "postinstall"} {
-		for _, tok := range strings.Fields(pkg.Scripts[hook]) {
+		fields := strings.Fields(pkg.Scripts[hook])
+		for i, tok := range fields {
 			tok = strings.TrimPrefix(filepath.ToSlash(tok), "./")
+			if i > 0 && fields[i-1] == "node" && !strings.HasPrefix(tok, "-") {
+				dir := strings.Trim(tok, "./")
+				for _, try := range []string{dir + ".js", dir + ".cjs", dir + "/index.js"} {
+					targets[strings.TrimPrefix(try, "/")] = true
+				}
+			}
 			if ext := filepath.Ext(tok); ext == ".js" || ext == ".cjs" || ext == ".mjs" || ext == ".sh" || ext == ".py" {
 				targets[tok] = true
 			}

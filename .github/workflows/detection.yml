@@ -1,0 +1,50 @@
+name: detection
+
+# Every rule change is measured on real malware against the scanner it would replace.
+# The samples are live, so this job is read-only, holds no credentials, and only
+# reads the files. Nothing is installed or run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["internal/analyzer/**", "tools/detection/**", ".github/workflows/detection.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Build the scanner before and after
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^1' }}
+        run: |
+          go build -o /tmp/after ./cmd/sentinelpkg
+          git worktree add -q --detach /tmp/base "$BASE"
+          (cd /tmp/base && go build -o /tmp/before ./cmd/sentinelpkg)
+      - name: Download today's new packages
+        run: /tmp/after daily --keep /tmp/fresh --public /tmp/w.json --review /tmp/r.json
+      - name: Unpack real malicious packages (read only)
+        run: |
+          git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/DataDog/malicious-software-packages-dataset /tmp/dd
+          mkdir -p /tmp/mal && python3 tools/detection/fetch_malware.py /tmp/dd /tmp/mal 300
+      - name: Scan everything with both
+        run: |
+          for v in before after; do for d in mal fresh; do
+            /tmp/$v batch /tmp/$d --out /tmp/$d-$v.jsonl --summary /tmp/s.json >/dev/null || [ $? -eq 1 ]
+          done; done
+      - run: python3 tools/detection/compare.py /tmp/mal-labels.json /tmp/mal-before.jsonl /tmp/mal-after.jsonl /tmp/fresh-before.jsonl /tmp/fresh-after.jsonl /tmp/report.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detection-report
+          path: /tmp/report.json
