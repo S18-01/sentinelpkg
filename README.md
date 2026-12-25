@@ -160,7 +160,3 @@ tools/              real dataset builder (run in a disposable VM)
 SentinelPkg reads files and never executes package code. Real malware samples
 are still live malware: handle them only in a disposable, credential-free
 environment.
-
-## License
-
-[MIT](LICENSE)
