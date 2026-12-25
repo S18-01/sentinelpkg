@@ -1,47 +1,49 @@
 {
- "updated": "2026-12-25T16:16:03Z",
+ "updated": "2026-12-25T19:42:15Z",
  "since": "2026-12-25",
- "engine": "0.2.0",
+ "engine": "0.3.0",
  "threshold": 3,
  "total": {
-  "scanned": 268,
-  "files": 75186,
-  "flagged": 14
+  "scanned": 536,
+  "files": 109698,
+  "flagged": 18
  },
  "days": [
   {
    "day": "2026-12-25",
-   "pypi": 130,
-   "npm": 138,
-   "scanned": 268,
-   "files": 75186,
-   "skipped": 14,
-   "flagged": 14,
+   "pypi": 256,
+   "npm": 280,
+   "scanned": 536,
+   "files": 109698,
+   "skipped": 22,
+   "flagged": 18,
    "signals": {
-    "SP-BINARY-BLOB": 3,
-    "SP-DYNAMIC-EXEC": 1,
-    "SP-EXFIL-ENDPOINT": 2,
+    "SP-BINARY-BLOB": 4,
+    "SP-DYNAMIC-EXEC": 2,
+    "SP-EXFIL-ENDPOINT": 3,
+    "SP-HOST-RECON": 1,
     "SP-OBFUSCATED-BLOB": 5,
-    "SP-PROMPT-INJECTION": 6,
+    "SP-PROCESS-SPAWN": 1,
+    "SP-PROMPT-INJECTION": 7,
     "SP-RAW-IP-URL": 3,
-    "SP-SECRET-HARVEST": 1,
-    "SP-SENSITIVE-ACCESS": 11,
-    "SP-SHELL-DOWNLOAD": 9
+    "SP-SECRET-HARVEST": 3,
+    "SP-SENSITIVE-ACCESS": 13,
+    "SP-SHELL-DOWNLOAD": 11
    }
   }
  ],
  "signals": [
   [
    "SP-SENSITIVE-ACCESS",
-   11
+   13
   ],
   [
    "SP-SHELL-DOWNLOAD",
-   9
+   11
   ],
   [
    "SP-PROMPT-INJECTION",
-   6
+   7
   ],
   [
    "SP-OBFUSCATED-BLOB",
@@ -49,10 +51,10 @@
   ],
   [
    "SP-BINARY-BLOB",
-   3
+   4
   ],
   [
-   "SP-RAW-IP-URL",
+   "SP-EXFIL-ENDPOINT",
    3
   ]
  ],
