@@ -316,7 +316,7 @@ func setupPyRule(rel, text string) []Finding {
 // Long high-entropy literals are how payloads are smuggled past reviewers.
 var longLiteral = regexp.MustCompile(`["'\x60]([A-Za-z0-9+/=_\-]{200,}|[0-9a-fA-F]{200,})["'\x60]`)
 
-func blobRule(rel, text string) []Finding {
+func blobRule(rel, text string, installTime bool) []Finding {
 	ext := strings.ToLower(filepath.Ext(rel))
 	if ext == ".json" || ext == ".lock" || ext == ".map" || ext == ".svg" || ext == ".md" {
 		return nil // lockfiles, source maps and docs legitimately contain long strings
@@ -326,8 +326,12 @@ func blobRule(rel, text string) []Finding {
 		lit := text[m[2]:m[3]]
 		if e := ShannonEntropy([]byte(lit)); e >= 4.5 || isHex(lit) {
 			ln := lineOf(text, m[0])
-			out = append(out, Finding{Rule: "SP-OBFUSCATED-BLOB", Severity: Medium, File: rel, Line: ln,
-				Snippet: snippet(lit[:40]), Message: fmt.Sprintf("%d-char encoded literal (entropy %.2f)", len(lit), e),
+			sev, msg := Medium, fmt.Sprintf("%d-char encoded literal (entropy %.2f)", len(lit), e)
+			if installTime { // an installer has no reason to carry hidden data
+				sev, msg = High, msg+" in code that runs during installation"
+			}
+			out = append(out, Finding{Rule: "SP-OBFUSCATED-BLOB", Severity: sev, File: rel, Line: ln,
+				Snippet: snippet(lit[:40]), Message: msg,
 				evidence: fingerprint([]byte(lit))})
 		}
 	}

@@ -65,6 +65,8 @@ U = "https://discord.com/api/webhooks/"
 		{"ordinary native build hook", map[string]string{"package.json": `{"scripts":{"install":"node-gyp rebuild"}}`}, "benign"},
 		{"worm shipped as a huge install script", map[string]string{"package.json": `{"scripts":{"postinstall":"node bundle.js"}}`, "bundle.js": strings.Repeat("var a=1;", 300000)}, "malicious"},
 		{"huge bundle that no hook runs", map[string]string{"package.json": `{"name":"x"}`, "bundle.js": strings.Repeat("var a=1;", 300000)}, "benign"},
+		{"encoded payload in setup.py", map[string]string{"setup.py": "from setuptools import setup\nD='" + strings.Repeat("aZ3kQ9xT7bLm", 30) + "'\nsetup(name='x')\n"}, "malicious"},
+		{"encoded data in a library", map[string]string{"icons.py": "D='" + strings.Repeat("aZ3kQ9xT7bLm", 30) + "'\n"}, "benign"},
 		{"git dependency alone", map[string]string{"package.json": `{"dependencies":{"a":"github:x/y"}}`}, "benign"},
 		{"obfuscated install script", map[string]string{"package.json": `{"scripts":{"postinstall":"node ."}}`, "index.js": obf}, "malicious"},
 	}

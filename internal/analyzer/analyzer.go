@@ -143,7 +143,7 @@ func newScan(name string, manifest []byte) *scan {
 }
 
 func (s *scan) add(rel string, size int64, read func() ([]byte, error)) error {
-	hook := s.hookFiles[rel]
+	hook := s.hookFiles[rel] || rel == "setup.py"
 	if size > maxFileBytes {
 		f := Finding{Rule: "SP-LARGE-FILE", Severity: Info, File: rel, Message: "file larger than 2 MiB skipped"}
 		switch {
@@ -211,7 +211,7 @@ func scanFile(rel string, data []byte, hookTarget bool) []Finding {
 	}
 	out = append(out, obfuscatorRule(rel, text, installTime)...)
 	out = append(out, lineRules(rel, text, installTime)...)
-	out = append(out, blobRule(rel, text)...)
+	out = append(out, blobRule(rel, text, installTime)...)
 	return out
 }
 
