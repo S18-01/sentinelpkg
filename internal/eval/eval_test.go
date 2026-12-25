@@ -41,8 +41,10 @@ func TestStaticBaselineOnFixtures(t *testing.T) {
 	m := r.StaticOnly
 	// Dec 2026: test-directory blobs now need a build-time consumer to be high
 	// (real numpy/scipy/scikit-learn test data were false positives), so the
-	// compression-library fixture b05 moved from FP to TN.
-	if m.TP != 6 || m.FN != 1 || m.FP != 1 || m.TN != 5 {
+	// compression-library fixture b05 moved from FP to TN. Later that month b06, a
+	// prompt-security library quoting an attack in its README, moved too: the phrase
+	// is high only when the text around it addresses a reviewer.
+	if m.TP != 6 || m.FN != 1 || m.FP != 0 || m.TN != 6 {
 		t.Fatalf("static baseline changed: %+v", m)
 	}
 	if r.InjectionCases != 2 {

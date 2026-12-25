@@ -27,6 +27,7 @@ func cmdDaily(args []string) int {
 	previous := fs.String("previous", "", "summary published before, to add to")
 	confirmedPath := fs.String("confirmed", "watch/confirmed.json", "packages a person has confirmed and reported")
 	npm := fs.Int("npm", 150, "newest npm packages to scan")
+	keep := fs.String("keep", "", "keep the downloaded archives in this directory, to scan them again")
 	budget := fs.Duration("budget", 20*time.Minute, "stop starting new scans after this long")
 	workers := fs.Int("workers", 6, "concurrent downloads")
 	_ = fs.Parse(args)
@@ -84,7 +85,14 @@ func cmdDaily(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(dir) // the temporary one, whatever dir becomes below
+	if *keep != "" {
+		if err := os.MkdirAll(*keep, 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		dir = *keep
+	}
 	queue := make(chan job)
 	var mu sync.Mutex
 	var items []daily.Item
@@ -94,7 +102,7 @@ func cmdDaily(args []string) int {
 		go func() {
 			defer wg.Done()
 			for j := range queue {
-				it := scanRelease(ctx, c, dir, j.eco, j.rel)
+				it := scanRelease(ctx, c, dir, j.eco, j.rel, *keep != "")
 				mu.Lock()
 				items = append(items, it)
 				mu.Unlock()
@@ -124,7 +132,7 @@ func cmdDaily(args []string) int {
 	return 0
 }
 
-func scanRelease(ctx context.Context, c *registry.Client, dir, eco string, r registry.Release) daily.Item {
+func scanRelease(ctx context.Context, c *registry.Client, dir, eco string, r registry.Release, keep bool) daily.Item {
 	it := daily.Item{Registry: eco, Name: r.Name}
 	var a registry.Artifact
 	var err error
@@ -138,7 +146,9 @@ func scanRelease(ctx context.Context, c *registry.Client, dir, eco string, r reg
 		var p string
 		if p, err = c.Download(ctx, a, dir); err == nil {
 			it.Result = batch.ScanOne(p, batchLimits())
-			os.Remove(p)
+			if !keep {
+				os.Remove(p)
+			}
 		}
 	}
 	if err != nil {

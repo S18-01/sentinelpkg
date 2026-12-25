@@ -159,7 +159,7 @@ func writePkg(t *testing.T, files map[string]string) string {
 // Found by scanning real pip and setuptools source: copying the environment to
 // build a subprocess env is routine and must not be called credential theft.
 func TestEnvCopyAloneIsNotHarvest(t *testing.T) {
-	dir := writePkg(t, map[string]string{"tool/run.py": "import os, subprocess\nenv = os.environ.copy()\nenv['X']='1'\nsubprocess.run(['git','status'], env=env)\nenv2 = os.environ.copy()\nenv3 = dict(os.environ)\n"})
+	dir := writePkg(t, map[string]string{"tool/run.py": "import os, subprocess\nenv = os.environ.copy()\nenv['X']='1'\nsubprocess.run(['git','status'], env=env)\nenv2 = os.environ.copy()\nenv3 = dict(os.environ)\nurllib.request.urlopen('https://api.example.com')\n"})
 	rep, err := Analyze(dir)
 	if err != nil {
 		t.Fatal(err)
