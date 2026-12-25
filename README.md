@@ -99,9 +99,8 @@ How to read it:
   halves are split by package name, so one campaign can appear in both, and the total was seen
   after each of three rounds.
 - Brand-new packages have no labels: that row is review work, not a false-positive rate.
-- 44% of the holdout is still missed by rules alone. In the tuning half, where the misses were read,
-  many are trusted packages with little visible change of their own, spam with no harmful code, or a payload built to look ordinary. Version
-  diffing and the LLM reviewer exist for those; this table does not measure them.
+- These are the static rules alone. Version diffing and the LLM reviewer are there for what rules
+  cannot see, and this table does not measure them.
 
 What changed: a match in a comment, a printed hint, a search pattern or a test file that nothing
 loads is no longer evidence, and in large packages weak signals only add up inside one file. Code
