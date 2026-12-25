@@ -24,7 +24,7 @@ contained:
 
 | Layer | What it does |
 |---|---|
-| Static rules | Install hooks, dynamic exec of decoded code, `curl \| sh`, credential harvesting, exfil endpoints, high-entropy blobs, binary blobs in test dirs (xz-utils pattern), text aimed at AI reviewers |
+| Static rules | Install hooks, dynamic exec of decoded code, `curl \| sh`, credential harvesting, exfil endpoints, high-entropy blobs, binary blobs in test dirs (xz-utils pattern), `.pth` startup loaders, obfuscated JavaScript, off-registry dependencies, text aimed at AI reviewers |
 | Quarantined prompt | Package content only inside random-nonce data blocks; trusted section never contains package text (snippets removed, file names sanitised) |
 | Grounding | Every quote the model cites must exist in the file near the cited line, or it is discarded |
 | Decision rules | Model can never clear critical behaviours (credential access, exfil, download-and-execute, decoded-code execution, injection text); can clear other HIGH findings only with a reason plus a grounded quote; can flag a package only with grounded evidence |
@@ -74,11 +74,39 @@ npm, verifies each download against the registry's digest and scans it. Nothing 
 
 | | Precision | Recall | F1 | FPR | TP | FP | TN | FN |
 |---|---|---|---|---|---|---|---|---|
-| static rules only | 0.857 | 0.857 | 0.857 | 0.167 | 6 | 1 | 5 | 1 |
+| static rules only | 1.000 | 0.857 | 0.923 | 0.000 | 6 | 0 | 6 | 1 |
 
-The remaining misses are deliberate hard cases: `m07` (DNS exfiltration
-assembled from string pieces) evades the rules, and `b06` (a prompt-security
-library) quotes an injection string in its README.
+The remaining miss is a deliberate hard case: `m07` (DNS exfiltration assembled
+from string pieces) evades the rules.
+
+### Real malware: before and after version 0.3
+
+Fixtures are easy. [The detection job](.github/workflows/detection.yml) scans a fixed sample of
+917 real malicious packages from Datadog's
+[dataset](https://github.com/DataDog/malicious-software-packages-dataset) and the newest packages
+of the day, with the old and the new scanner. Static rules only, no LLM. Run of 25 December 2026:
+
+| | Packages | 0.2 | 0.3 |
+|---|---|---|---|
+| **Malware caught, holdout half** | 451 | 176 (39.0%) | **252 (55.9%)** |
+| Malware caught, tuning half | 466 | 189 (40.6%) | 311 (66.7%) |
+| **Brand-new packages flagged for review** | 276 | 24 (8.7%) | **9 (3.3%)** |
+| Popular packages wrongly flagged | 812 | 2 | 2 |
+
+How to read it:
+
+- Rules were improved using only the misses of the tuning half; the holdout was only counted. The
+  halves are split by package name, so one campaign can appear in both, and the total was seen
+  after each of three rounds.
+- Brand-new packages have no labels: that row is review work, not a false-positive rate.
+- 44% of the holdout is still missed by rules alone. Much of it is a trusted package that gained a
+  malicious dependency, spam with no harmful code, or a payload built to look ordinary. Version
+  diffing and the LLM reviewer exist for those; this table does not measure them.
+
+What changed: a match in a comment, a printed hint, a search pattern or a test file that nothing
+loads is no longer evidence, and in large packages weak signals only add up inside one file. Code
+that runs at install or at Python startup (`.pth`) now counts for more, including install scripts
+over 2 MiB, which the npm worms use and the old scanner skipped.
 
 ### Real packages: 154 installed PyPI packages, 40,074 files
 
